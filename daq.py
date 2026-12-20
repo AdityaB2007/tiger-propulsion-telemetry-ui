@@ -1,22 +1,14 @@
-"""LabJack T7 ground DAQ stream acquisition adapter using LabJack LJM.
+"""LabJack T7 stream acquisition adapter using LabJack LJM.
 
-Implements the ground DAQ acquisition path documented in the DAQ System PDR
-(PDF pp. 2-4):
-- LabJack T7 with 14 analog inputs (``AIN0``-``AIN13``) and 16-bit ADC.
-- Stream mode via LabJack's LJM library (proposed scan rate: 1 kHz).
-- PDR p. 4 drawback: while operating in stream mode, the DAQ cannot
-  simultaneously perform standard output operations.
-
-No channel-to-sensor assignments, calibration coefficients, or unconfirmed
-input ranges are hardcoded here. ``labjack.ljm`` is imported lazily so the
-application can still run on machines without the LJM driver installed.
+Follows the ground DAQ PDR (pp. 2-4): 14 analog inputs (AIN0-AIN13), 16-bit
+ADC, stream mode via LJM, proposed 1 kHz rate (standard outputs are limited
+while streaming). Imports labjack.ljm lazily so the app runs without drivers.
 """
 
 from dataclasses import dataclass
 import importlib
 import math
 import time
-from types import TracebackType
 from typing import Any
 
 import numpy as np
@@ -27,16 +19,16 @@ VALID_CONNECTION_TYPES: tuple[str, ...] = ("ANY", "USB", "ETHERNET", "WIFI")
 
 
 class DaqAcquisitionError(RuntimeError):
-    """Raised when LabJack T7 DAQ operations fail or are invoked out of state."""
+    """Raised when LabJack T7 operations fail or run out of state."""
 
 
 class LabJackUnavailableError(DaqAcquisitionError):
-    """Raised when ``labjack.ljm`` or the native LJM library is unavailable."""
+    """Raised when labjack.ljm or the native LJM library cannot be loaded."""
 
 
 @dataclass(frozen=True)
 class LabJackDeviceInfo:
-    """Device handle metadata reported by ``ljm.getHandleInfo``."""
+    """Handle metadata returned by ljm.getHandleInfo."""
 
     device_type: int
     connection_type: int
@@ -47,7 +39,7 @@ class LabJackDeviceInfo:
 
 
 def is_ljm_available() -> bool:
-    """Return whether ``labjack.ljm`` and its native library can be loaded."""
+    """Return True if labjack.ljm and its native library can be imported."""
     try:
         importlib.import_module("labjack.ljm")
     except (ImportError, OSError):
@@ -56,7 +48,6 @@ def is_ljm_available() -> bool:
 
 
 def _load_ljm() -> Any:
-    """Lazily import ``labjack.ljm`` or raise :class:`LabJackUnavailableError`."""
     try:
         return importlib.import_module("labjack.ljm")
     except (ImportError, OSError) as exc:
@@ -67,12 +58,7 @@ def _load_ljm() -> Any:
 
 
 class LabJackT7Streamer:
-    """Manages LabJack T7 stream-mode acquisition through LabJack LJM.
-
-    While streaming (for example at the PDR's proposed 1 kHz rate), standard
-    command-response and output operations are restricted by stream mode
-    (DAQ System PDR, p. 4).
-    """
+    """Manages LabJack T7 stream-mode acquisition through LJM."""
 
     def __init__(
         self,
@@ -81,18 +67,6 @@ class LabJackT7Streamer:
         identifier: str = "ANY",
         ljm_module: Any | None = None,
     ) -> None:
-        """Initialize LabJack T7 connection parameters.
-
-        Args:
-            connection_type: LJM connection selector (``ANY``, ``USB``,
-                ``ETHERNET``, or ``WIFI``).
-            identifier: LJM device identifier (``ANY``, serial number, IP, or
-                device name).
-            ljm_module: Optional injected LJM-compatible module for testing.
-
-        Raises:
-            ValueError: If ``connection_type`` or ``identifier`` is invalid.
-        """
         if not isinstance(connection_type, str):
             raise ValueError("connection_type must be a string.")
         conn_norm = connection_type.strip().upper()
@@ -118,40 +92,32 @@ class LabJackT7Streamer:
 
     @property
     def is_connected(self) -> bool:
-        """Return whether a LabJack T7 device handle is currently open."""
         return self._handle is not None and self._ljm is not None
 
     @property
     def is_streaming(self) -> bool:
-        """Return whether stream mode is currently active."""
         return self._is_streaming
 
     @property
     def device_info(self) -> LabJackDeviceInfo | None:
-        """Return connected device metadata, or ``None`` if disconnected."""
         return self._device_info
 
     @property
     def config(self) -> DaqStreamConfig | None:
-        """Return active stream configuration, or ``None`` if not streaming."""
         return self._config
 
     @property
     def actual_scan_rate_hz(self) -> float | None:
-        """Return the scan rate returned by ``eStreamStart``, or ``None``."""
         return self._actual_scan_rate_hz
 
+    def _reset_stream_state(self) -> None:
+        self._is_streaming = False
+        self._config = None
+        self._actual_scan_rate_hz = None
+        self._scans_read = 0
+
     def connect(self) -> LabJackDeviceInfo:
-        """Open a connection to a LabJack T7 and query handle metadata.
-
-        Returns:
-            :class:`LabJackDeviceInfo` for the connected T7 device.
-
-        Raises:
-            LabJackUnavailableError: If ``labjack.ljm`` cannot be loaded.
-            DaqAcquisitionError: If already connected or if opening/querying
-                the device fails.
-        """
+        """Open a LabJack T7 handle and return device info."""
         if self.is_connected:
             raise DaqAcquisitionError("LabJack T7 streamer is already connected.")
 
@@ -194,37 +160,19 @@ class LabJackT7Streamer:
         return info
 
     def start_stream(self, config: DaqStreamConfig) -> float:
-        """Configure stream registers and start LabJack T7 stream mode.
-
-        Per-channel ``AIN#_RANGE`` registers are written only when
-        ``config.input_range_v`` is explicitly specified.
-
-        Args:
-            config: Explicit :class:`DaqStreamConfig` describing channels,
-                scan rate, block size, and optional input range.
-
-        Returns:
-            Actual scan rate in Hz reported by ``ljm.eStreamStart``.
-
-        Raises:
-            TypeError: If ``config`` is not a :class:`DaqStreamConfig`.
-            DaqAcquisitionError: If disconnected, already streaming, or if
-                LJM rejects or fails stream configuration.
-        """
+        """Configure stream registers (range only if specified) and start streaming."""
         if not isinstance(config, DaqStreamConfig):
-            raise TypeError(
-                f"config must be a DaqStreamConfig, got {type(config).__name__}."
-            )
+            raise TypeError(f"config must be a DaqStreamConfig, got {type(config).__name__}.")
         if not self.is_connected or self._ljm is None or self._handle is None:
             raise DaqAcquisitionError("Cannot start stream: LabJack T7 is not connected.")
         if self._is_streaming:
             raise DaqAcquisitionError("LabJack T7 stream is already running.")
 
-        names: list[str] = ["STREAM_TRIGGER_INDEX", "STREAM_CLOCK_SOURCE"]
+        names = ["STREAM_TRIGGER_INDEX", "STREAM_CLOCK_SOURCE"]
         values: list[float] = [0, 0]
         if config.input_range_v is not None:
-            for channel in config.channels:
-                names.append(f"{channel}_RANGE")
+            for ch in config.channels:
+                names.append(f"{ch}_RANGE")
                 values.append(config.input_range_v)
 
         try:
@@ -246,16 +194,10 @@ class LabJackT7Streamer:
                     f"LJM returned an invalid actual scan rate: {actual_rate!r}."
                 )
         except DaqAcquisitionError:
-            self._is_streaming = False
-            self._config = None
-            self._actual_scan_rate_hz = None
-            self._scans_read = 0
+            self._reset_stream_state()
             raise
         except Exception as exc:
-            self._is_streaming = False
-            self._config = None
-            self._actual_scan_rate_hz = None
-            self._scans_read = 0
+            self._reset_stream_state()
             raise DaqAcquisitionError(f"Failed to start LabJack T7 stream: {exc}") from exc
 
         self._config = config
@@ -266,16 +208,7 @@ class LabJackT7Streamer:
         return actual_rate
 
     def read_block(self) -> DaqStreamBlock:
-        """Read and de-interleave one block of raw stream voltage scans.
-
-        Returns:
-            :class:`DaqStreamBlock` containing raw voltages in ``V`` with
-            ``is_simulated=False`` and reported backlog counts.
-
-        Raises:
-            DaqAcquisitionError: If not connected/streaming, if LJM fails, or
-                if the returned buffer length does not match the stream config.
-        """
+        """Read and de-interleave one block of raw voltage scans (V)."""
         if (
             not self.is_connected
             or not self._is_streaming
@@ -301,8 +234,8 @@ class LabJackT7Streamer:
                 )
             matrix = flat.reshape(config.scans_per_read, num_channels)
             voltages = {
-                channel: matrix[:, idx].copy()
-                for idx, channel in enumerate(config.channels)
+                ch: matrix[:, idx].copy()
+                for idx, ch in enumerate(config.channels)
             }
             timestamps = (
                 self._stream_start_time
@@ -330,38 +263,20 @@ class LabJackT7Streamer:
         return block
 
     def stop_stream(self) -> None:
-        """Stop stream mode if active and clear streaming state.
-
-        Raises:
-            DaqAcquisitionError: If ``ljm.eStreamStop`` fails.
-        """
+        """Stop stream mode if active and clear stream state."""
         was_streaming = self._is_streaming
         ljm = self._ljm
         handle = self._handle
-
-        self._is_streaming = False
-        self._config = None
-        self._actual_scan_rate_hz = None
-        self._scans_read = 0
+        self._reset_stream_state()
 
         if was_streaming and ljm is not None and handle is not None:
             try:
                 ljm.eStreamStop(handle)
             except Exception as exc:
-                raise DaqAcquisitionError(
-                    f"Failed to stop LabJack T7 stream: {exc}"
-                ) from exc
+                raise DaqAcquisitionError(f"Failed to stop LabJack T7 stream: {exc}") from exc
 
     def disconnect(self) -> None:
-        """Stop any active stream and close the LabJack T7 handle.
-
-        Always attempts to close the handle even if stopping the stream fails,
-        and always clears internal connection state.
-
-        Raises:
-            DaqAcquisitionError: If stopping the stream or closing the handle
-                fails.
-        """
+        """Stop any active stream and close the T7 handle."""
         stop_error: DaqAcquisitionError | None = None
         if self._is_streaming:
             try:
@@ -380,9 +295,7 @@ class LabJackT7Streamer:
             try:
                 ljm.close(handle)
             except Exception as exc:
-                close_error = DaqAcquisitionError(
-                    f"Failed to close LabJack T7 handle: {exc}"
-                )
+                close_error = DaqAcquisitionError(f"Failed to close LabJack T7 handle: {exc}")
 
         if stop_error is not None:
             raise stop_error
@@ -390,15 +303,8 @@ class LabJackT7Streamer:
             raise close_error
 
     def __enter__(self) -> "LabJackT7Streamer":
-        """Connect to the LabJack T7 and return this streamer."""
         self.connect()
         return self
 
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        """Stop any active stream and disconnect on context exit."""
+    def __exit__(self, *_: object) -> None:
         self.disconnect()
