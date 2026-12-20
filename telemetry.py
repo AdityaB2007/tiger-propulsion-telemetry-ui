@@ -1,13 +1,8 @@
-"""Measurement models and metadata for TPG telemetry and ground DAQ paths.
+"""Data models and metadata for TPG flight telemetry and ground DAQ.
 
-The TPG PDR documents two distinct acquisition paths that must remain separate:
-1. Flight telemetry path (onboard STM32U3C5ZI avionics -> sub-GHz RF link via
-   TI LAUNCHXL-CC1352P-2 -> ground station serial/UART interface).
-2. Ground DAQ path (load cells, pressure transducers, and thermocouples ->
-   LabJack T7 in stream mode via LabJack LJM -> ground computer).
-
-No sensor channel assignments, calibration coefficients, or unconfirmed units
-are assumed here.
+These are two separate paths in the PDR:
+1. Flight telemetry: STM32U3C5ZI -> TI LAUNCHXL-CC1352P-2 RF -> serial/UART.
+2. Ground DAQ: test-stand sensors -> LabJack T7 stream mode via LJM.
 """
 
 from dataclasses import dataclass, field
@@ -17,13 +12,28 @@ from typing import Mapping
 
 import numpy as np
 
-# Ground DAQ hardware constants explicitly documented in the DAQ PDR (page 4).
+# From the DAQ PDR (p. 4): 14 analog inputs, proposed 1 kHz stream rate.
 LABJACK_T7_ANALOG_CHANNELS: tuple[str, ...] = tuple(f"AIN{i}" for i in range(14))
 LABJACK_T7_PROPOSED_SCAN_RATE_HZ: float = 1000.0
 
+_ATTITUDE_NOTE = (
+    "Provisionally in radians per DAQ lead (Animesh); confirm transmitted units "
+    "before integration. From onboard IMU (LSM6DSV320XTR), not LabJack T7."
+)
+
+_TELEMETRY_NUMERIC_FIELDS: tuple[str, ...] = (
+    "pressure",
+    "temperature",
+    "battery_voltage",
+    "yaw",
+    "pitch",
+    "roll",
+    "timestamp",
+)
+
 
 def _validate_finite_float(name: str, value: float) -> float:
-    """Validate that a value is a real, finite number (excluding booleans)."""
+    """Check that value is a real, finite number (not a bool) and return float."""
     if isinstance(value, (bool, np.bool_)) or not isinstance(
         value, (int, float, np.integer, np.floating)
     ):
@@ -35,7 +45,7 @@ def _validate_finite_float(name: str, value: float) -> float:
 
 
 def _validate_int(name: str, value: int, *, minimum: int) -> int:
-    """Validate that a value is an integer (excluding booleans) >= minimum."""
+    """Check that value is an int (not a bool) >= minimum."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{name} must be an integer, got {type(value).__name__}.")
     if value < minimum:
@@ -44,18 +54,31 @@ def _validate_int(name: str, value: int, *, minimum: int) -> int:
 
 
 def _validate_channel_name(channel: str) -> str:
-    """Validate that a channel name is a documented LabJack T7 analog input."""
+    """Check that channel is in AIN0..AIN13."""
     if not isinstance(channel, str) or channel not in LABJACK_T7_ANALOG_CHANNELS:
         raise ValueError(
-            f"Channel {channel!r} is invalid; expected one of {LABJACK_T7_ANALOG_CHANNELS[0]}"
-            f"..{LABJACK_T7_ANALOG_CHANNELS[-1]}."
+            f"Channel {channel!r} is invalid; expected "
+            f"{LABJACK_T7_ANALOG_CHANNELS[0]}..{LABJACK_T7_ANALOG_CHANNELS[-1]}."
         )
     return channel
 
 
+def _as_1d_float64(name: str, values: object) -> np.ndarray:
+    """Convert values to a finite 1D float64 array."""
+    try:
+        arr = np.asarray(values, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be convertible to float64 array: {exc}") from exc
+    if arr.ndim != 1:
+        raise ValueError(f"{name} must be a 1D array, got shape {arr.shape}.")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must contain only finite values.")
+    return arr
+
+
 @dataclass(frozen=True)
 class MeasurementMetadata:
-    """Explicit unit, confirmation status, and source-path metadata for a field."""
+    """Unit, confirmation status, and source-path info for one telemetry field."""
 
     field_name: str
     label: str
@@ -73,9 +96,8 @@ TELEMETRY_FIELD_METADATA: dict[str, MeasurementMetadata] = {
         unit_confirmed=False,
         source_path="unconfirmed",
         notes=(
-            "PDR documents BMP581 barometric pressure (300-1250 hPa) on flight "
-            "avionics and gauge pressure transducers (0-1000 psi) on ground DAQ. "
-            "Confirm transmitted source and unit."
+            "PDR lists BMP581 barometric pressure (300-1250 hPa) on flight avionics "
+            "and gauge pressure transducers (0-1000 psi) on ground DAQ. Confirm source and unit."
         ),
     ),
     "temperature": MeasurementMetadata(
@@ -85,8 +107,8 @@ TELEMETRY_FIELD_METADATA: dict[str, MeasurementMetadata] = {
         unit_confirmed=False,
         source_path="unconfirmed",
         notes=(
-            "Ground DAQ PDR specifies Type K thermocouples (-200 to 1250 °C); "
-            "flight telemetry temperature source and transmitted unit are unconfirmed."
+            "Ground DAQ PDR uses Type K thermocouples (-200 to 1250 °C); "
+            "flight telemetry temperature source and unit are unconfirmed."
         ),
     ),
     "battery_voltage": MeasurementMetadata(
@@ -97,58 +119,23 @@ TELEMETRY_FIELD_METADATA: dict[str, MeasurementMetadata] = {
         source_path="flight_avionics",
         notes=(
             "Avionics PDR specifies two isolated LiFePO4 batteries with 3.3 V "
-            "regulated standard operation. Not a LabJack T7 ground DAQ sensor."
+            "regulated standard operation. Not a LabJack T7 channel."
         ),
     ),
-    "yaw": MeasurementMetadata(
-        field_name="yaw",
-        label="Yaw",
-        unit="rad (provisional)",
-        unit_confirmed=False,
-        source_path="flight_avionics",
-        notes=(
-            "Provisionally represented in radians per DAQ lead (Animesh); confirm "
-            "transmitted units before system integration. Originates from onboard "
-            "IMU (LSM6DSV320XTR), not LabJack T7."
-        ),
-    ),
-    "pitch": MeasurementMetadata(
-        field_name="pitch",
-        label="Pitch",
-        unit="rad (provisional)",
-        unit_confirmed=False,
-        source_path="flight_avionics",
-        notes=(
-            "Provisionally represented in radians per DAQ lead (Animesh); confirm "
-            "transmitted units before system integration. Originates from onboard "
-            "IMU (LSM6DSV320XTR), not LabJack T7."
-        ),
-    ),
-    "roll": MeasurementMetadata(
-        field_name="roll",
-        label="Roll",
-        unit="rad (provisional)",
-        unit_confirmed=False,
-        source_path="flight_avionics",
-        notes=(
-            "Provisionally represented in radians per DAQ lead (Animesh); confirm "
-            "transmitted units before system integration. Originates from onboard "
-            "IMU (LSM6DSV320XTR), not LabJack T7."
-        ),
-    ),
+    "yaw": MeasurementMetadata("yaw", "Yaw", "rad (provisional)", False, "flight_avionics", _ATTITUDE_NOTE),
+    "pitch": MeasurementMetadata("pitch", "Pitch", "rad (provisional)", False, "flight_avionics", _ATTITUDE_NOTE),
+    "roll": MeasurementMetadata("roll", "Roll", "rad (provisional)", False, "flight_avionics", _ATTITUDE_NOTE),
 }
 
 
 @dataclass
 class TelemetryData:
-    """Stores a single set of expected ground-station telemetry measurements.
+    """One set of expected ground-station telemetry measurements.
 
     Yaw, pitch, and roll are provisionally represented in radians.
     Confirm the transmitted units with Animesh before system integration.
 
-    Note: These six fields do not all originate from the LabJack T7 ground DAQ.
-    See :data:`TELEMETRY_FIELD_METADATA` for each field's confirmation status
-    and source path.
+    Not all six fields come from the LabJack T7; see TELEMETRY_FIELD_METADATA.
     """
 
     pressure: float
@@ -161,21 +148,16 @@ class TelemetryData:
     is_simulated: bool = False
 
     def __post_init__(self) -> None:
-        """Validate and normalize numeric fields and simulation flag."""
-        self.pressure = _validate_finite_float("pressure", self.pressure)
-        self.temperature = _validate_finite_float("temperature", self.temperature)
-        self.battery_voltage = _validate_finite_float("battery_voltage", self.battery_voltage)
-        self.yaw = _validate_finite_float("yaw", self.yaw)
-        self.pitch = _validate_finite_float("pitch", self.pitch)
-        self.roll = _validate_finite_float("roll", self.roll)
-        self.timestamp = _validate_finite_float("timestamp", self.timestamp)
+        """Validate numeric fields and the simulation flag."""
+        for name in _TELEMETRY_NUMERIC_FIELDS:
+            setattr(self, name, _validate_finite_float(name, getattr(self, name)))
         if not isinstance(self.is_simulated, bool):
             raise TypeError(
                 f"is_simulated must be a bool, got {type(self.is_simulated).__name__}."
             )
 
     def to_dict(self) -> dict[str, float | bool]:
-        """Return an explicit dictionary representation of all fields."""
+        """Return all fields as a plain dict."""
         return {
             "pressure": self.pressure,
             "temperature": self.temperature,
@@ -190,11 +172,7 @@ class TelemetryData:
 
 @dataclass(frozen=True)
 class DaqStreamConfig:
-    """Configuration for a LabJack T7 ground DAQ stream acquisition session.
-
-    Channel assignments and input ranges must be explicitly supplied rather than
-    assumed, because the PDR does not finalize AIN-to-sensor mappings.
-    """
+    """Stream settings for a LabJack T7 acquisition run (no default AIN mapping)."""
 
     channels: tuple[str, ...]
     scan_rate_hz: float
@@ -203,7 +181,7 @@ class DaqStreamConfig:
     channel_labels: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Validate channel list, scan rate, block size, range, and labels."""
+        """Validate channels, scan rate, block size, range, and optional labels."""
         if isinstance(self.channels, (str, bytes)):
             raise TypeError("channels must be a sequence of channel names, not a string.")
         try:
@@ -227,8 +205,9 @@ class DaqStreamConfig:
             raise ValueError(f"scan_rate_hz must be > 0, got {scan_rate}.")
         object.__setattr__(self, "scan_rate_hz", scan_rate)
 
-        scans_per_read = _validate_int("scans_per_read", self.scans_per_read, minimum=1)
-        object.__setattr__(self, "scans_per_read", scans_per_read)
+        object.__setattr__(
+            self, "scans_per_read", _validate_int("scans_per_read", self.scans_per_read, minimum=1)
+        )
 
         if self.input_range_v is not None:
             input_range = _validate_finite_float("input_range_v", self.input_range_v)
@@ -241,9 +220,7 @@ class DaqStreamConfig:
         copied_labels: dict[str, str] = {}
         for ch, label in self.channel_labels.items():
             if ch not in seen:
-                raise ValueError(
-                    f"channel_labels key {ch!r} is not present in configured channels."
-                )
+                raise ValueError(f"channel_labels key {ch!r} is not in configured channels.")
             if not isinstance(label, str) or not label.strip():
                 raise ValueError(f"Label for channel {ch!r} must be a non-empty string.")
             copied_labels[ch] = label.strip()
@@ -252,12 +229,7 @@ class DaqStreamConfig:
 
 @dataclass
 class DaqStreamBlock:
-    """One block of raw voltage samples from LabJack T7 stream mode.
-
-    Stores raw uncalibrated voltages (``V``) as required by the DAQ PDR (pages
-    2-4) for live plotting and raw-data logging. This model is intentionally
-    separate from :class:`TelemetryData`.
-    """
+    """One block of raw uncalibrated voltages (V) from LabJack T7 stream mode."""
 
     timestamps: np.ndarray
     voltages: dict[str, np.ndarray]
@@ -269,47 +241,26 @@ class DaqStreamBlock:
     is_simulated: bool = False
 
     def __post_init__(self) -> None:
-        """Coerce arrays to 1D float64 and validate shapes, values, and metadata."""
-        try:
-            ts = np.asarray(self.timestamps, dtype=np.float64)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"timestamps must be convertible to float64 array: {exc}") from exc
-
-        if ts.ndim != 1:
-            raise ValueError(f"timestamps must be a 1D array, got shape {ts.shape}.")
+        """Normalize arrays to 1D float64 and check lengths and metadata."""
+        ts = _as_1d_float64("timestamps", self.timestamps)
         if ts.size < 1:
             raise ValueError("timestamps must contain at least one scan.")
-        if not np.all(np.isfinite(ts)):
-            raise ValueError("timestamps must contain only finite values.")
         self.timestamps = ts
 
         if not isinstance(self.voltages, Mapping) or not self.voltages:
             raise ValueError("voltages must be a non-empty mapping of channel to 1D array.")
 
-        normalized_voltages: dict[str, np.ndarray] = {}
+        normalized: dict[str, np.ndarray] = {}
         for channel, raw_values in self.voltages.items():
             _validate_channel_name(channel)
-            try:
-                arr = np.asarray(raw_values, dtype=np.float64)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    f"voltages[{channel!r}] must be convertible to float64 array: {exc}"
-                ) from exc
-            if arr.ndim != 1:
-                raise ValueError(
-                    f"voltages[{channel!r}] must be a 1D array, got shape {arr.shape}."
-                )
+            arr = _as_1d_float64(f"voltages[{channel!r}]", raw_values)
             if arr.shape != ts.shape:
                 raise ValueError(
                     f"voltages[{channel!r}] length ({arr.size}) does not match "
                     f"timestamps length ({ts.size})."
                 )
-            if not np.all(np.isfinite(arr)):
-                raise ValueError(
-                    f"voltages[{channel!r}] must contain only finite values."
-                )
-            normalized_voltages[channel] = arr
-        self.voltages = normalized_voltages
+            normalized[channel] = arr
+        self.voltages = normalized
 
         scan_rate = _validate_finite_float("scan_rate_hz", self.scan_rate_hz)
         if scan_rate <= 0:
@@ -330,10 +281,10 @@ class DaqStreamBlock:
 
     @property
     def scan_count(self) -> int:
-        """Return the number of scans in this block."""
+        """Number of scans in this block."""
         return int(self.timestamps.size)
 
     @property
     def channel_names(self) -> tuple[str, ...]:
-        """Return the ordered tuple of channel names in this block."""
+        """Ordered channel names in this block."""
         return tuple(self.voltages.keys())

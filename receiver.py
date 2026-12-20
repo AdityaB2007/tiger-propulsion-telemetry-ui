@@ -1,29 +1,24 @@
-"""Raw serial transport for a documented serial/UART telemetry receiver.
+"""Raw serial transport for the flight telemetry receiver.
 
-This module is strictly for serial-based telemetry reception (for example, a
-ground-side sub-GHz RF receiver such as the PDR's ``TI LAUNCHXL-CC1352P-2``
-once the COM port, baud rate, framing, and packet schema are confirmed).
-
-It is NOT the LabJack T7 ground DAQ interface, which uses the LabJack LJM
-library in stream mode. No COM port, baud rate, or packet parser is hardcoded
-here.
+Handles raw byte reads over a serial/UART port (for example, a ground-side
+TI LAUNCHXL-CC1352P-2 once port, baud rate, and framing are confirmed).
+This is separate from the LabJack T7 ground DAQ path, which uses LJM.
 """
 
 from dataclasses import dataclass
 import math
-from types import TracebackType
 
 import serial
 from serial.tools import list_ports
 
 
 class SerialReceiverError(RuntimeError):
-    """Raised when serial receiver operations fail or are invoked in an invalid state."""
+    """Raised when opening, reading, or closing the serial port fails."""
 
 
 @dataclass(frozen=True)
 class SerialPortInfo:
-    """Metadata describing an OS-reported serial port."""
+    """Basic info for a serial port reported by the OS."""
 
     device: str
     description: str
@@ -31,11 +26,7 @@ class SerialPortInfo:
 
 
 def list_available_ports() -> list[SerialPortInfo]:
-    """Return available OS serial ports sorted by device name.
-
-    Allows operators or UI selectors to choose an actual port reported by the
-    operating system without hardcoding COM port names.
-    """
+    """Return available OS serial ports sorted by device name."""
     ports = [
         SerialPortInfo(
             device=str(port.device),
@@ -49,38 +40,21 @@ def list_available_ports() -> list[SerialPortInfo]:
 
 
 class SerialReceiver:
-    """Manages a raw serial connection to a telemetry receiver.
-
-    Callers must explicitly supply both ``port`` and ``baudrate``; no hardware
-    defaults are assumed. Raw bytes are returned without assuming an
-    unconfirmed packet format or framing protocol.
-    """
+    """Manages a raw serial connection; port and baudrate must be explicit."""
 
     def __init__(self, port: str, baudrate: int, timeout: float | None = 1.0) -> None:
-        """Initialize receiver connection settings.
-
-        Args:
-            port: Explicit OS serial device identifier (for example, a port
-                returned by :func:`list_available_ports`).
-            baudrate: Explicit positive integer baud rate in bits per second.
-            timeout: Read timeout in seconds (``>= 0``), or ``None`` for
-                blocking reads.
-
-        Raises:
-            ValueError: If ``port``, ``baudrate``, or ``timeout`` is invalid.
-        """
+        """Store and validate serial connection settings."""
         if not isinstance(port, str) or not port.strip():
             raise ValueError("Serial port must be a non-empty string.")
         if not isinstance(baudrate, int) or isinstance(baudrate, bool) or baudrate <= 0:
             raise ValueError("Serial baudrate must be a positive integer.")
-        if timeout is not None:
-            if (
-                not isinstance(timeout, (int, float))
-                or isinstance(timeout, bool)
-                or not math.isfinite(timeout)
-                or timeout < 0
-            ):
-                raise ValueError("Serial timeout must be a finite non-negative number or None.")
+        if timeout is not None and (
+            not isinstance(timeout, (int, float))
+            or isinstance(timeout, bool)
+            or not math.isfinite(timeout)
+            or timeout < 0
+        ):
+            raise ValueError("Serial timeout must be a finite non-negative number or None.")
 
         self.port: str = port.strip()
         self.baudrate: int = baudrate
@@ -89,15 +63,11 @@ class SerialReceiver:
 
     @property
     def is_connected(self) -> bool:
-        """Return whether the underlying serial connection is currently open."""
+        """Return True if the serial port is currently open."""
         return bool(self.connection is not None and self.connection.is_open)
 
     def connect(self) -> None:
-        """Open the serial connection to the receiver.
-
-        Raises:
-            SerialReceiverError: If already connected or if opening the port fails.
-        """
+        """Open the serial connection."""
         if self.is_connected:
             raise SerialReceiverError(f"Serial receiver is already connected to '{self.port}'.")
 
@@ -114,31 +84,17 @@ class SerialReceiver:
             ) from exc
 
     def read_data(self, max_bytes: int | None = None) -> bytes:
-        """Read available raw bytes from the receiver.
-
-        Reads all immediately waiting bytes (or 1 byte when none are waiting,
-        subject to ``timeout``), optionally capped at ``max_bytes``.
-
-        Args:
-            max_bytes: Optional positive upper bound on the number of bytes to read.
-
-        Returns:
-            Raw bytes read from the serial port (may be empty on timeout).
-
-        Raises:
-            ValueError: If ``max_bytes`` is provided and is not a positive integer.
-            SerialReceiverError: If the receiver is not connected or reading fails.
-        """
-        if max_bytes is not None:
-            if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
-                raise ValueError("max_bytes must be a positive integer or None.")
+        """Read waiting bytes (or 1 byte if idle), optionally capped at max_bytes."""
+        if max_bytes is not None and (
+            not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0
+        ):
+            raise ValueError("max_bytes must be a positive integer or None.")
 
         if not self.is_connected or self.connection is None:
             raise SerialReceiverError("Serial receiver is not connected.")
 
         try:
-            waiting = self.connection.in_waiting
-            size = waiting if waiting > 0 else 1
+            size = self.connection.in_waiting or 1
             if max_bytes is not None:
                 size = min(size, max_bytes)
             return bytes(self.connection.read(size))
@@ -148,12 +104,7 @@ class SerialReceiver:
             ) from exc
 
     def close(self) -> None:
-        """Close the serial connection if it is open and release the handle.
-
-        Raises:
-            SerialReceiverError: If closing the underlying port raises an OS or
-                serial error.
-        """
+        """Close the serial port if open and clear the handle."""
         conn = self.connection
         self.connection = None
         if conn is not None and conn.is_open:
@@ -165,15 +116,10 @@ class SerialReceiver:
                 ) from exc
 
     def __enter__(self) -> "SerialReceiver":
-        """Open the serial connection and return this receiver."""
+        """Open the connection and return self."""
         self.connect()
         return self
 
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        """Close the serial connection when exiting a context manager."""
+    def __exit__(self, *_: object) -> None:
+        """Close the connection on context exit."""
         self.close()
