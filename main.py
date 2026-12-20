@@ -542,13 +542,12 @@ class GroundDaqTab(QWidget):
 
 
 class FlightTelemetryTab(QWidget):
-    """Tab for flight avionics telemetry readouts, plots, serial monitor, and sim."""
+    """Flight avionics telemetry cards, 2x2 plots, raw serial monitor, and sim."""
 
     status_message = Signal(str)
     error_message = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        """Build flight telemetry cards, 2x2 plots, serial panel, and sim panel."""
         super().__init__(parent)
         self._buffer = RollingTimeSeriesBuffer(_TELEMETRY_FIELDS, max_points=600)
         self._t0: float | None = None
@@ -566,29 +565,22 @@ class FlightTelemetryTab(QWidget):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
-        pdr_banner = QLabel(
-            "Avionics PDR: STM32U3C5ZI → sub-GHz RF (TI LAUNCHXL-CC1352P-2, 1 packet/s). "
+        pdr_banner = _make_banner(
+            "Avionics PDR: STM32U3C5ZI -> sub-GHz RF (TI LAUNCHXL-CC1352P-2, 1 packet/s). "
             "Serial packet framing and several measurement units remain unconfirmed; "
-            "yaw, pitch, and roll are provisionally represented in radians."
+            "yaw, pitch, and roll are provisionally represented in radians.",
+            _INFO_BANNER_STYLE,
         )
-        pdr_banner.setWordWrap(True)
-        pdr_banner.setStyleSheet(_INFO_BANNER_STYLE)
+        self.sim_banner = _make_banner(
+            "SIMULATION MODE - Synthetic flight telemetry test data only "
+            "(NOT decoded RF packets)",
+            _SIM_BANNER_STYLE,
+            center=True,
+            hidden=True,
+        )
+        self.error_label = _make_banner("", _ERROR_BANNER_STYLE, hidden=True)
         root.addWidget(pdr_banner)
-
-        self.sim_banner = QLabel(
-            "SIMULATION MODE — Synthetic flight telemetry test data only "
-            "(NOT decoded RF packets)"
-        )
-        self.sim_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.sim_banner.setWordWrap(True)
-        self.sim_banner.setStyleSheet(_SIM_BANNER_STYLE)
-        self.sim_banner.setVisible(False)
         root.addWidget(self.sim_banner)
-
-        self.error_label = QLabel("")
-        self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet(_ERROR_BANNER_STYLE)
-        self.error_label.setVisible(False)
         root.addWidget(self.error_label)
 
         cards_layout = QHBoxLayout()
@@ -771,18 +763,13 @@ class FlightTelemetryTab(QWidget):
             self.error_label.setVisible(False)
 
     def refresh_ports(self) -> None:
-        """Populate the serial port selector using OS-reported ports only."""
         self.port_combo.clear()
         ports = list_available_ports()
         if not ports:
             self.port_combo.addItem("No serial ports detected", "")
             return
         for info in ports:
-            label = (
-                f"{info.device} — {info.description}"
-                if info.description
-                else info.device
-            )
+            label = f"{info.device} - {info.description}" if info.description else info.device
             self.port_combo.addItem(label, info.device)
 
     def _browse_sim_log_dir(self) -> None:
@@ -792,31 +779,42 @@ class FlightTelemetryTab(QWidget):
         if chosen:
             self.sim_log_dir_edit.setText(chosen)
 
+    def _set_serial_controls_running(self, running: bool) -> None:
+        self.serial_connect_btn.setEnabled(not running)
+        self.serial_disconnect_btn.setEnabled(running)
+        _set_enabled([self.port_combo, self.refresh_ports_btn, self.baud_edit], not running)
+
+    def _set_sim_controls_running(self, running: bool) -> None:
+        self._sim_running = running
+        self.sim_start_btn.setEnabled(not running)
+        self.sim_stop_btn.setEnabled(running)
+        _set_enabled(
+            [
+                self.sim_rate_spin,
+                self.sim_log_checkbox,
+                self.sim_log_dir_edit,
+                self.sim_browse_btn,
+            ],
+            not running,
+        )
+
     def connect_serial(self) -> None:
-        """Validate explicit port and baud rate and start raw serial monitoring."""
         if self._serial_worker is not None and self._serial_worker.isRunning():
             return
         self._set_error("")
 
         port = self.port_combo.currentData()
         if not isinstance(port, str) or not port.strip():
-            self._set_error(
-                "No serial port selected. Connect hardware and click Refresh."
-            )
+            self._set_error("No serial port selected. Connect hardware and click Refresh.")
             return
 
         baud_text = self.baud_edit.text().strip()
         try:
             baudrate = int(baud_text)
         except ValueError:
-            self._set_error(
-                "Enter a confirmed positive integer baud rate before connecting."
-            )
-            return
+            baudrate = 0
         if baudrate <= 0:
-            self._set_error(
-                "Enter a confirmed positive integer baud rate before connecting."
-            )
+            self._set_error("Enter a confirmed positive integer baud rate before connecting.")
             return
 
         worker = SerialMonitorWorker(port, baudrate, parent=self)
@@ -829,22 +827,16 @@ class FlightTelemetryTab(QWidget):
         worker.stopped.connect(self._on_serial_stopped)
 
         self._serial_worker = worker
-        self.serial_connect_btn.setEnabled(False)
-        self.serial_disconnect_btn.setEnabled(True)
-        self.port_combo.setEnabled(False)
-        self.refresh_ports_btn.setEnabled(False)
-        self.baud_edit.setEnabled(False)
+        self._set_serial_controls_running(True)
         worker.start()
 
     def disconnect_serial(self) -> None:
-        """Request cooperative shutdown of the serial monitor worker."""
         if self._serial_worker is not None:
             self._serial_worker.stop()
             self.serial_disconnect_btn.setEnabled(False)
 
     def _on_serial_bytes(self, data: bytes) -> None:
-        preview = data.hex(" ")
-        self.raw_serial_view.appendPlainText(f"[{len(data)} B] {preview}")
+        self.raw_serial_view.appendPlainText(f"[{len(data)} B] {data.hex(' ')}")
 
     def _on_serial_stopped(self) -> None:
         worker = self._serial_worker
@@ -852,15 +844,10 @@ class FlightTelemetryTab(QWidget):
         if worker is not None:
             worker.wait(1000)
             worker.deleteLater()
-        self.serial_connect_btn.setEnabled(True)
-        self.serial_disconnect_btn.setEnabled(False)
-        self.port_combo.setEnabled(True)
-        self.refresh_ports_btn.setEnabled(True)
-        self.baud_edit.setEnabled(True)
+        self._set_serial_controls_running(False)
         self.serial_status_label.setText("Disconnected")
 
     def start_simulation(self) -> None:
-        """Start the isolated simulated telemetry worker for offline UI testing."""
         if self._sim_worker is not None and self._sim_worker.isRunning():
             return
         self._set_error("")
@@ -869,14 +856,10 @@ class FlightTelemetryTab(QWidget):
         if self.sim_log_checkbox.isChecked():
             log_dir = self.sim_log_dir_edit.text().strip()
             if not log_dir:
-                self._set_error(
-                    "Enter a log directory or uncheck 'Record simulated CSV'."
-                )
+                self._set_error("Enter a log directory or uncheck 'Record simulated CSV'.")
                 return
             try:
-                log_path = build_log_path(
-                    log_dir, "flight_telemetry", is_simulated=True
-                )
+                log_path = build_log_path(log_dir, "flight_telemetry", is_simulated=True)
             except (TypeError, ValueError) as exc:
                 self._set_error(f"Invalid log configuration: {exc}")
                 return
@@ -901,18 +884,11 @@ class FlightTelemetryTab(QWidget):
         worker.stopped.connect(self._on_sim_stopped)
 
         self._sim_worker = worker
-        self._sim_running = True
+        self._set_sim_controls_running(True)
         self.sim_banner.setVisible(True)
-        self.sim_start_btn.setEnabled(False)
-        self.sim_stop_btn.setEnabled(True)
-        self.sim_rate_spin.setEnabled(False)
-        self.sim_log_checkbox.setEnabled(False)
-        self.sim_log_dir_edit.setEnabled(False)
-        self.sim_browse_btn.setEnabled(False)
         worker.start()
 
     def stop_simulation(self) -> None:
-        """Request cooperative shutdown of the simulated telemetry worker."""
         if self._sim_worker is not None:
             self._sim_worker.stop()
             self.sim_stop_btn.setEnabled(False)
@@ -923,16 +899,9 @@ class FlightTelemetryTab(QWidget):
         if worker is not None:
             worker.wait(1000)
             worker.deleteLater()
-        self._sim_running = False
-        self.sim_start_btn.setEnabled(True)
-        self.sim_stop_btn.setEnabled(False)
-        self.sim_rate_spin.setEnabled(True)
-        self.sim_log_checkbox.setEnabled(True)
-        self.sim_log_dir_edit.setEnabled(True)
-        self.sim_browse_btn.setEnabled(True)
+        self._set_sim_controls_running(False)
 
     def handle_telemetry_sample(self, sample: TelemetryData) -> None:
-        """Update all six telemetry readouts and time-series plots from a sample."""
         self.sim_banner.setVisible(sample.is_simulated or self._sim_running)
         if self._t0 is None:
             self._t0 = sample.timestamp
@@ -946,7 +915,6 @@ class FlightTelemetryTab(QWidget):
             self._curves[name].setData(ts - self._t0, ys)
 
     def clear_plots(self) -> None:
-        """Clear telemetry plots, ring buffer, and readout values."""
         self._buffer.clear()
         self._t0 = None
         for name in _TELEMETRY_FIELDS:
@@ -956,7 +924,6 @@ class FlightTelemetryTab(QWidget):
             self.sim_banner.setVisible(False)
 
     def shutdown(self) -> None:
-        """Stop both serial and simulation workers cleanly before window close."""
         if self._serial_worker is not None:
             self._serial_worker.stop()
             self._serial_worker.wait(3000)
@@ -968,10 +935,9 @@ class FlightTelemetryTab(QWidget):
 
 
 class TelemetryWindow(QMainWindow):
-    """Defines the main window for the TPG Ground Station application."""
+    """Main window hosting separate Ground DAQ and Flight Telemetry tabs."""
 
     def __init__(self) -> None:
-        """Initialize the main window with separate Ground DAQ and Flight tabs."""
         super().__init__()
         self.setWindowTitle("TPG Ground Station")
         self.resize(1280, 820)
@@ -988,28 +954,20 @@ class TelemetryWindow(QMainWindow):
         self.setStatusBar(status_bar)
         status_bar.showMessage("Ready")
 
-        self.ground_daq_tab.status_message.connect(status_bar.showMessage)
-        self.ground_daq_tab.error_message.connect(
-            lambda msg: status_bar.showMessage(f"Error: {msg}")
-        )
-        self.flight_telemetry_tab.status_message.connect(status_bar.showMessage)
-        self.flight_telemetry_tab.error_message.connect(
-            lambda msg: status_bar.showMessage(f"Error: {msg}")
-        )
+        for tab in (self.ground_daq_tab, self.flight_telemetry_tab):
+            tab.status_message.connect(status_bar.showMessage)
+            tab.error_message.connect(lambda msg: status_bar.showMessage(f"Error: {msg}"))
 
     def handle_telemetry_sample(self, sample: TelemetryData) -> None:
-        """Forward a :class:`TelemetryData` sample to the Flight Telemetry tab."""
         self.flight_telemetry_tab.handle_telemetry_sample(sample)
 
     def closeEvent(self, event) -> None:
-        """Ensure background acquisition threads shut down before exit."""
         self.ground_daq_tab.shutdown()
         self.flight_telemetry_tab.shutdown()
         super().closeEvent(event)
 
 
 def main() -> None:
-    """Initialize and launch the TPG Ground Station UI application."""
     app = QApplication(sys.argv)
     win = TelemetryWindow()
     win.show()
