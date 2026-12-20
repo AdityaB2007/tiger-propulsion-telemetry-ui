@@ -1,13 +1,8 @@
-"""TPG Ground Station Telemetry UI entry point (PySide6 + pyqtgraph).
+"""TPG Ground Station UI (PySide6 + pyqtgraph).
 
-Presents the two documented acquisition paths on separate tabs so they cannot
-be conflated:
-1. Ground DAQ (LabJack T7 stream mode via LabJack LJM).
-2. Flight Telemetry (avionics sub-GHz RF serial/UART interface).
-
-No COM port, baud rate, input range, channel-to-sensor mapping, or calibration
-coefficients are fabricated. Simulation controls are explicitly isolated and
-labeled as test-only synthetic data.
+Keeps the two PDR acquisition paths on separate tabs:
+1. Ground DAQ (LabJack T7 stream mode via LJM)
+2. Flight Telemetry (avionics sub-GHz RF serial/UART link)
 """
 
 from pathlib import Path
@@ -102,6 +97,28 @@ _INFO_BANNER_STYLE = (
 )
 
 
+def _make_banner(
+    text: str,
+    style: str,
+    *,
+    center: bool = False,
+    hidden: bool = False,
+) -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setStyleSheet(style)
+    if center:
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    if hidden:
+        label.setVisible(False)
+    return label
+
+
+def _set_enabled(widgets: list[QWidget], enabled: bool) -> None:
+    for widget in widgets:
+        widget.setEnabled(enabled)
+
+
 def _configure_plot(
     plot: pg.PlotWidget,
     *,
@@ -110,7 +127,6 @@ def _configure_plot(
     title: str | None = None,
     add_legend: bool = False,
 ) -> pg.PlotWidget:
-    """Apply consistent grid, background, and axis labeling to a plot widget."""
     plot.setBackground("#181c22")
     plot.showGrid(x=True, y=True, alpha=0.25)
     plot.setLabel("bottom", bottom_label)
@@ -123,13 +139,12 @@ def _configure_plot(
 
 
 class GroundDaqTab(QWidget):
-    """Tab for LabJack T7 ground DAQ stream acquisition, live plotting, and logging."""
+    """LabJack T7 ground DAQ stream controls, live plot, stats table, and CSV logging."""
 
     status_message = Signal(str)
     error_message = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        """Build the ground DAQ control panel, readout table, and live plot."""
         super().__init__(parent)
         self._worker: DaqAcquisitionWorker | None = None
         self._buffer: RollingTimeSeriesBuffer | None = None
@@ -149,29 +164,22 @@ class GroundDaqTab(QWidget):
             if is_ljm_available()
             else "Not installed (hardware mode unavailable)"
         )
-        pdr_banner = QLabel(
-            f"LabJack LJM: {ljm_status}  |  PDR: 14 analog inputs (AIN0–AIN13), "
+        pdr_banner = _make_banner(
+            f"LabJack LJM: {ljm_status}  |  PDR: 14 analog inputs (AIN0-AIN13), "
             "16-bit ADC, proposed 1 kHz stream mode (simultaneous output restricted; "
-            "Controls data path TBD). Channel-to-sensor mappings are unconfirmed."
+            "Controls data path TBD). Channel-to-sensor mappings are unconfirmed.",
+            _INFO_BANNER_STYLE,
         )
-        pdr_banner.setWordWrap(True)
-        pdr_banner.setStyleSheet(_INFO_BANNER_STYLE)
+        self.sim_banner = _make_banner(
+            "SIMULATION MODE - Synthetic test voltages only "
+            "(NOT LabJack T7 hardware measurements)",
+            _SIM_BANNER_STYLE,
+            center=True,
+            hidden=True,
+        )
+        self.error_label = _make_banner("", _ERROR_BANNER_STYLE, hidden=True)
         root.addWidget(pdr_banner)
-
-        self.sim_banner = QLabel(
-            "SIMULATION MODE — Synthetic test voltages only "
-            "(NOT LabJack T7 hardware measurements)"
-        )
-        self.sim_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.sim_banner.setWordWrap(True)
-        self.sim_banner.setStyleSheet(_SIM_BANNER_STYLE)
-        self.sim_banner.setVisible(False)
         root.addWidget(self.sim_banner)
-
-        self.error_label = QLabel("")
-        self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet(_ERROR_BANNER_STYLE)
-        self.error_label.setVisible(False)
         root.addWidget(self.error_label)
 
         controls_group = QGroupBox("Ground DAQ Stream Configuration")
@@ -338,16 +346,20 @@ class GroundDaqTab(QWidget):
         self._running = running
         self.start_btn.setEnabled(not running)
         self.stop_btn.setEnabled(running)
-        self.source_combo.setEnabled(not running)
-        self.scan_rate_spin.setEnabled(not running)
-        self.scans_per_read_spin.setEnabled(not running)
-        self.range_combo.setEnabled(not running)
-        self.window_spin.setEnabled(not running)
-        self.log_checkbox.setEnabled(not running)
-        self.log_dir_edit.setEnabled(not running)
-        self.browse_log_btn.setEnabled(not running)
-        for cb in self.channel_checks.values():
-            cb.setEnabled(not running)
+        _set_enabled(
+            [
+                self.source_combo,
+                self.scan_rate_spin,
+                self.scans_per_read_spin,
+                self.range_combo,
+                self.window_spin,
+                self.log_checkbox,
+                self.log_dir_edit,
+                self.browse_log_btn,
+                *self.channel_checks.values(),
+            ],
+            not running,
+        )
         self._on_source_changed()
 
     def _init_plot_for_channels(
@@ -379,7 +391,6 @@ class GroundDaqTab(QWidget):
         self.ljm_backlog_label.setText("LJM Backlog: 0")
 
     def selected_channels(self) -> tuple[str, ...]:
-        """Return checked LabJack T7 analog channel names in ascending order."""
         return tuple(
             ch_name
             for ch_name in LABJACK_T7_ANALOG_CHANNELS
@@ -387,10 +398,9 @@ class GroundDaqTab(QWidget):
         )
 
     def build_config(self) -> DaqStreamConfig:
-        """Build a validated :class:`DaqStreamConfig` from current UI controls."""
         channels = self.selected_channels()
         if not channels:
-            raise ValueError("Select at least one analog channel (AIN0–AIN13).")
+            raise ValueError("Select at least one analog channel (AIN0-AIN13).")
         input_range = self.range_combo.currentData()
         return DaqStreamConfig(
             channels=channels,
@@ -400,7 +410,6 @@ class GroundDaqTab(QWidget):
         )
 
     def start_stream(self) -> None:
-        """Validate settings and start the background DAQ acquisition worker."""
         if self._worker is not None and self._worker.isRunning():
             return
         self._set_error("")
@@ -452,7 +461,6 @@ class GroundDaqTab(QWidget):
         worker.start()
 
     def stop_stream(self) -> None:
-        """Request cooperative shutdown of the active DAQ acquisition worker."""
         if self._worker is not None:
             self._worker.stop()
             self.stop_btn.setEnabled(False)
@@ -477,7 +485,6 @@ class GroundDaqTab(QWidget):
         self._set_running_state(False)
 
     def handle_daq_block(self, block: DaqStreamBlock) -> None:
-        """Append a raw voltage block to the ring buffer and refresh plots/table."""
         if self._buffer is None or set(self._buffer.channels) != set(block.channel_names):
             self._init_plot_for_channels(block.channel_names, block.scan_rate_hz)
 
@@ -509,7 +516,6 @@ class GroundDaqTab(QWidget):
         self.ljm_backlog_label.setText(f"LJM Backlog: {block.ljm_backlog}")
 
     def clear_plot(self) -> None:
-        """Clear plotted DAQ history and reset summary readouts."""
         if self._buffer is not None:
             self._buffer.clear()
         self._t0 = None
@@ -528,7 +534,6 @@ class GroundDaqTab(QWidget):
             self.sim_banner.setVisible(False)
 
     def shutdown(self) -> None:
-        """Stop any running DAQ worker cleanly before window close."""
         if self._worker is not None:
             worker = self._worker
             worker.stop()
