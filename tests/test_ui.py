@@ -13,8 +13,6 @@ from telemetry import TELEMETRY_FIELD_METADATA, TelemetryData
 
 
 class TestTelemetryWindowUI(unittest.TestCase):
-    """Tests for Ground Station UI separation, validation, live updates, and shutdown."""
-
     app: QApplication
 
     @classmethod
@@ -33,7 +31,6 @@ class TestTelemetryWindowUI(unittest.TestCase):
         return bool(predicate())
 
     def test_window_structure_and_dual_path_separation(self) -> None:
-        """Window preserves title and separates Ground DAQ and Flight Telemetry tabs."""
         win = TelemetryWindow()
         try:
             self.assertEqual(win.windowTitle(), "TPG Ground Station")
@@ -44,7 +41,6 @@ class TestTelemetryWindowUI(unittest.TestCase):
             win.close()
 
     def test_ground_daq_defaults_and_error_handling(self) -> None:
-        """DAQ tab defaults safely and reports channel/LJM errors without crashing."""
         win = TelemetryWindow()
         try:
             daq_tab = win.ground_daq_tab
@@ -74,7 +70,6 @@ class TestTelemetryWindowUI(unittest.TestCase):
             win.close()
 
     def test_ground_daq_simulation_live_plot_and_csv_log(self) -> None:
-        """Simulated DAQ updates table/curve, labels banner, and logs _SIMULATED CSV."""
         win = TelemetryWindow()
         try:
             daq_tab = win.ground_daq_tab
@@ -106,7 +101,6 @@ class TestTelemetryWindowUI(unittest.TestCase):
             win.close()
 
     def test_flight_telemetry_metadata_serial_validation_and_sim_close(self) -> None:
-        """Flight tab displays explicit metadata, validates serial, and shuts down cleanly."""
         win = TelemetryWindow()
         try:
             ft_tab = win.flight_telemetry_tab

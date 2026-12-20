@@ -91,10 +91,7 @@ class _WorkerTestCase(unittest.TestCase):
 
 
 class TestRollingTimeSeriesBuffer(unittest.TestCase):
-    """Tests for RollingTimeSeriesBuffer."""
-
     def test_partial_exact_wrap_and_oversized_block(self) -> None:
-        """Buffer maintains chronological ordering across wrap-around and overflow."""
         buf = RollingTimeSeriesBuffer(("AIN0", "AIN1"), max_points=5)
         self.assertEqual(buf.channels, ("AIN0", "AIN1"))
         self.assertEqual(buf.capacity, 5)
@@ -147,7 +144,6 @@ class TestRollingTimeSeriesBuffer(unittest.TestCase):
         self.assertEqual(buf.size, 0)
 
     def test_validation_errors(self) -> None:
-        """Invalid constructor args, missing channels, and mismatched shapes raise."""
         with self.assertRaises(TypeError):
             RollingTimeSeriesBuffer("AIN0", max_points=5)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
@@ -173,10 +169,7 @@ class TestRollingTimeSeriesBuffer(unittest.TestCase):
 
 
 class TestDaqAcquisitionWorker(_WorkerTestCase):
-    """Tests for DaqAcquisitionWorker in simulated and hardware modes."""
-
     def test_simulated_mode_emits_blocks_and_writes_csv(self) -> None:
-        """Simulated worker emits blocks with is_simulated=True and logs cleanly."""
         cfg = DaqStreamConfig(
             channels=("AIN0", "AIN1"), scan_rate_hz=1000.0, scans_per_read=10
         )
@@ -225,7 +218,6 @@ class TestDaqAcquisitionWorker(_WorkerTestCase):
             self.assertEqual(len(rows), 30)
 
     def test_hardware_mode_with_fake_ljm_and_log_collision(self) -> None:
-        """Hardware worker logs real blocks, handles missing LJM, errors, and collisions."""
         cfg = DaqStreamConfig(
             channels=("AIN0", "AIN1"), scan_rate_hz=500.0, scans_per_read=2
         )
@@ -307,10 +299,7 @@ class TestDaqAcquisitionWorker(_WorkerTestCase):
 
 
 class TestSerialMonitorWorker(_WorkerTestCase):
-    """Tests for SerialMonitorWorker."""
-
     def test_streams_bytes_until_stopped_and_closes(self) -> None:
-        """Worker connects, forwards raw bytes, stops cleanly, and closes receiver."""
         fake_rx = MagicMock(spec=SerialReceiver)
         fake_rx.port = "TESTPORT"
         fake_rx.baudrate = 115200
@@ -344,7 +333,6 @@ class TestSerialMonitorWorker(_WorkerTestCase):
         fake_rx.close.assert_called_once()
 
     def test_serial_error_emits_error_and_closes(self) -> None:
-        """SerialReceiverError emits error_occurred, closes cleanly, and emits stopped."""
         fake_rx = MagicMock(spec=SerialReceiver)
         fake_rx.port = "TESTPORT"
         fake_rx.baudrate = 9600
@@ -364,10 +352,7 @@ class TestSerialMonitorWorker(_WorkerTestCase):
 
 
 class TestSimulatedTelemetryWorker(_WorkerTestCase):
-    """Tests for SimulatedTelemetryWorker."""
-
     def test_emits_labeled_samples_and_logs_csv(self) -> None:
-        """Worker emits simulated samples, writes CSV metadata, and stops cleanly."""
         samples: list[TelemetryData] = []
         log_stats: list[tuple[int, str]] = []
         errors: list[str] = []
@@ -398,7 +383,6 @@ class TestSimulatedTelemetryWorker(_WorkerTestCase):
             self.assertIn("# is_simulated: true", log_path.read_text(encoding="utf-8"))
 
     def test_stop_interrupts_long_pace_wait(self) -> None:
-        """stop() wakes the worker immediately during a long pacing interval."""
         first_seen = threading.Event()
         worker = SimulatedTelemetryWorker(rate_hz=1.0, pace_interval_s=10.0)
         worker.sample_ready.connect(lambda _s: first_seen.set())

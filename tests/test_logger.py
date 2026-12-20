@@ -29,10 +29,7 @@ def _split_comments_and_csv(path: Path) -> tuple[list[str], list[dict[str, str]]
 
 
 class TestBuildLogPath(unittest.TestCase):
-    """Tests for build_log_path filename formatting and validation."""
-
     def test_hardware_and_simulated_paths(self) -> None:
-        """Simulated runs include _SIMULATED tag; aware timestamps convert to UTC."""
         ts = datetime(2026, 12, 19, 14, 5, 6, tzinfo=timezone(timedelta(hours=-6)))
         hw = build_log_path("logs", "ground_daq", is_simulated=False, timestamp_utc=ts)
         sim = build_log_path("logs", "ground daq/test!", is_simulated=True, timestamp_utc=ts)
@@ -41,13 +38,11 @@ class TestBuildLogPath(unittest.TestCase):
         self.assertEqual(sim, Path("logs") / "ground_daq_test_SIMULATED_20261219_200506.csv")
 
     def test_naive_timestamp_treated_as_utc(self) -> None:
-        """Naive datetime is formatted directly as UTC."""
         ts = datetime(2026, 12, 19, 8, 9, 10)
         path = build_log_path("logs", "flight", timestamp_utc=ts)
         self.assertEqual(path, Path("logs") / "flight_20261219_080910.csv")
 
     def test_invalid_inputs_rejected(self) -> None:
-        """Empty/unusable prefixes, non-bool flags, and bad timestamps raise."""
         with self.assertRaises(ValueError):
             build_log_path("logs", "")
         with self.assertRaises(ValueError):
@@ -61,10 +56,7 @@ class TestBuildLogPath(unittest.TestCase):
 
 
 class TestGroundDaqCsvLogger(unittest.TestCase):
-    """Tests for GroundDaqCsvLogger."""
-
     def setUp(self) -> None:
-        """Create a temporary directory and sample LabJack T7 config."""
         self.tmpdir = tempfile.TemporaryDirectory()
         self.out_dir = Path(self.tmpdir.name)
         self.config = DaqStreamConfig(
@@ -76,11 +68,9 @@ class TestGroundDaqCsvLogger(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
-        """Clean up temporary test directory."""
         self.tmpdir.cleanup()
 
     def test_writes_metadata_and_ordered_rows_with_round_trip(self) -> None:
-        """Metadata header and column order are preserved even if block dict order differs."""
         log_path = self.out_dir / "nested" / "daq.csv"
         block = DaqStreamBlock(
             timestamps=np.array([10.0, 10.001, 10.002]),
@@ -126,7 +116,6 @@ class TestGroundDaqCsvLogger(unittest.TestCase):
         self.assertEqual(rows[0]["is_simulated"], "False")
 
     def test_multi_block_1khz_write(self) -> None:
-        """Multi-block 1 kHz writing accumulates exact row and block counts."""
         log_path = self.out_dir / "burst.csv"
         ts1 = np.arange(1000, dtype=np.float64) * 0.001
         ts2 = ts1 + 1.0
@@ -154,7 +143,6 @@ class TestGroundDaqCsvLogger(unittest.TestCase):
         self.assertEqual(float(rows[1999]["AIN0"]), 2.0)
 
     def test_overwrite_protection_and_opt_in(self) -> None:
-        """Existing files are protected unless overwrite=True."""
         log_path = self.out_dir / "existing.csv"
         log_path.write_text("do not erase", encoding="utf-8")
 
@@ -167,7 +155,6 @@ class TestGroundDaqCsvLogger(unittest.TestCase):
         self.assertIn("# schema: tpg_ground_daq_raw_v1", log_path.read_text(encoding="utf-8"))
 
     def test_isolation_and_schema_mismatch_rejected(self) -> None:
-        """Simulation mismatch, channel/unit/time_base mismatch, and bad states raise."""
         hw_block = DaqStreamBlock(
             timestamps=np.array([0.0]),
             voltages={"AIN0": np.array([1.0]), "AIN2": np.array([2.0])},
@@ -225,7 +212,6 @@ class TestGroundDaqCsvLogger(unittest.TestCase):
                 sim_logger.write_block(hw_block)
 
     def test_os_error_wrapped_and_close_clears_handle(self) -> None:
-        """OSError during write_block/close raises DataLoggerError and clears handle."""
         logger = GroundDaqCsvLogger(self.out_dir / "err.csv", self.config)
         logger.open()
         fake_writer = MagicMock()
@@ -260,19 +246,14 @@ class TestGroundDaqCsvLogger(unittest.TestCase):
 
 
 class TestTelemetryCsvLogger(unittest.TestCase):
-    """Tests for TelemetryCsvLogger."""
-
     def setUp(self) -> None:
-        """Create a temporary directory for telemetry log files."""
         self.tmpdir = tempfile.TemporaryDirectory()
         self.out_dir = Path(self.tmpdir.name)
 
     def tearDown(self) -> None:
-        """Clean up temporary test directory."""
         self.tmpdir.cleanup()
 
     def test_writes_field_metadata_and_round_trips_samples(self) -> None:
-        """Telemetry logger records explicit field metadata and round-trips cleanly."""
         log_path = self.out_dir / "telem.csv"
         sample1 = TelemetryData(101.3, 25.5, 3.3, 0.1, -0.2, 0.05, timestamp=1000.0)
         sample2 = TelemetryData(100.8, 26.0, 3.28, 0.15, -0.18, 0.04, timestamp=1001.0)
@@ -312,7 +293,6 @@ class TestTelemetryCsvLogger(unittest.TestCase):
         self.assertEqual(rows[0]["is_simulated"], "False")
 
     def test_isolation_overwrite_and_closed_state_errors(self) -> None:
-        """Enforces simulation isolation, overwrite protection, and state checks."""
         log_path = self.out_dir / "telem.csv"
         hw_sample = TelemetryData(1.0, 2.0, 3.3, 0.0, 0.0, 0.0, is_simulated=False)
         sim_sample = TelemetryData(1.0, 2.0, 3.3, 0.0, 0.0, 0.0, is_simulated=True)
@@ -336,7 +316,6 @@ class TestTelemetryCsvLogger(unittest.TestCase):
             TelemetryCsvLogger(log_path).open()
 
     def test_os_error_wrapped_and_close_clears_handle(self) -> None:
-        """OSError during write_sample/close raises DataLoggerError and clears handle."""
         logger = TelemetryCsvLogger(self.out_dir / "err.csv")
         logger.open()
         real_file = logger._file

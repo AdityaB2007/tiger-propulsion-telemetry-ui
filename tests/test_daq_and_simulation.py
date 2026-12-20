@@ -91,10 +91,7 @@ class _FakeLjm:
 
 
 class TestLabJackAvailability(unittest.TestCase):
-    """Tests for lazy labjack.ljm availability detection."""
-
     def test_is_ljm_available_handles_missing_and_present(self) -> None:
-        """Returns False on ImportError/OSError and True when importable."""
         with patch("daq.importlib.import_module", side_effect=ImportError("no module")):
             self.assertFalse(is_ljm_available())
         with patch("daq.importlib.import_module", side_effect=OSError("no dll")):
@@ -103,7 +100,6 @@ class TestLabJackAvailability(unittest.TestCase):
             self.assertTrue(is_ljm_available())
 
     def test_connect_raises_unavailable_when_ljm_missing(self) -> None:
-        """connect() raises LabJackUnavailableError when LJM cannot load."""
         streamer = LabJackT7Streamer()
         with patch("daq.importlib.import_module", side_effect=OSError("LabJackM.dll missing")):
             with self.assertRaises(LabJackUnavailableError):
@@ -112,10 +108,7 @@ class TestLabJackAvailability(unittest.TestCase):
 
 
 class TestLabJackT7Streamer(unittest.TestCase):
-    """Tests for LabJackT7Streamer lifecycle, de-interleaving, and error handling."""
-
     def test_init_validation(self) -> None:
-        """Invalid connection_type or identifier raises ValueError."""
         with self.assertRaises(ValueError):
             LabJackT7Streamer(connection_type="SERIAL")
         with self.assertRaises(ValueError):
@@ -124,7 +117,6 @@ class TestLabJackT7Streamer(unittest.TestCase):
             LabJackT7Streamer(identifier="   ")
 
     def test_connect_and_duplicate_connect(self) -> None:
-        """connect() returns LabJackDeviceInfo with IP and rejects duplicate connect."""
         fake_ljm = _FakeLjm()
         daq = LabJackT7Streamer(connection_type="usb", identifier="470012345", ljm_module=fake_ljm)
         info = daq.connect()
@@ -151,7 +143,6 @@ class TestLabJackT7Streamer(unittest.TestCase):
         self.assertIsNone(daq.device_info)
 
     def test_start_stream_writes_range_only_when_specified(self) -> None:
-        """AIN#_RANGE registers are written iff input_range_v is provided."""
         cfg_no_range = DaqStreamConfig(
             channels=("AIN0", "AIN3"), scan_rate_hz=1000.0, scans_per_read=2
         )
@@ -187,7 +178,6 @@ class TestLabJackT7Streamer(unittest.TestCase):
             )
 
     def test_read_block_deinterleaves_multiple_blocks_and_preserves_sentinel(self) -> None:
-        """De-interleaves scans across blocks, keeps -9999.0 sentinel, and spaces timestamps."""
         fake_ljm = _FakeLjm()
         fake_ljm.actual_rate_to_return = 500.0
         fake_ljm.stream_reads = [
@@ -226,7 +216,6 @@ class TestLabJackT7Streamer(unittest.TestCase):
         self.assertIn("close", call_names)
 
     def test_state_guards_and_malformed_read(self) -> None:
-        """Guards reject out-of-state calls and mismatched eStreamRead buffer lengths."""
         fake_ljm = _FakeLjm()
         config = DaqStreamConfig(
             channels=("AIN0", "AIN1"), scan_rate_hz=1000.0, scans_per_read=2
@@ -255,7 +244,6 @@ class TestLabJackT7Streamer(unittest.TestCase):
         daq.disconnect()
 
     def test_ljm_errors_wrapped_and_disconnect_still_closes_handle(self) -> None:
-        """LJM failures wrap cleanly into DaqAcquisitionError with safe cleanup."""
         bad_open = _FakeLjm()
         bad_open.fail_on["openS"] = RuntimeError("device not found")
         daq_open = LabJackT7Streamer(ljm_module=bad_open)
@@ -306,10 +294,7 @@ class TestLabJackT7Streamer(unittest.TestCase):
 
 
 class TestSimulationSourcesAndIsolation(unittest.TestCase):
-    """Tests for SimulatedDaqStreamer, SimulatedTelemetrySource, and log isolation."""
-
     def test_simulated_daq_streamer_deterministic_and_labeled(self) -> None:
-        """SimulatedDaqStreamer emits deterministic, bounded, simulated blocks."""
         config = DaqStreamConfig(
             channels=("AIN0", "AIN1"), scan_rate_hz=1000.0, scans_per_read=25
         )
@@ -335,7 +320,6 @@ class TestSimulationSourcesAndIsolation(unittest.TestCase):
         np.testing.assert_allclose(np.diff(all_ts), 0.001, atol=1e-6)
 
     def test_simulated_telemetry_source_deterministic_and_labeled(self) -> None:
-        """SimulatedTelemetrySource validates rate_hz, resets cleanly, and sets is_simulated."""
         with self.assertRaises(ValueError):
             SimulatedTelemetrySource(rate_hz=0.0)
         with self.assertRaises(ValueError):
@@ -360,7 +344,6 @@ class TestSimulationSourcesAndIsolation(unittest.TestCase):
         self.assertTrue(s_reset.is_simulated)
 
     def test_simulated_outputs_isolated_by_csv_loggers(self) -> None:
-        """Simulated data logs under is_simulated=True and is rejected by hardware loggers."""
         config = DaqStreamConfig(
             channels=("AIN0", "AIN1"), scan_rate_hz=1000.0, scans_per_read=10
         )

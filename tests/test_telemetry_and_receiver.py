@@ -26,10 +26,7 @@ from telemetry import (
 
 
 class TestTelemetryData(unittest.TestCase):
-    """Tests for TelemetryData and TELEMETRY_FIELD_METADATA."""
-
     def test_positional_six_arg_compatibility(self) -> None:
-        """Six positional arguments remain valid with safe defaults."""
         sample = TelemetryData(101.3, 25.0, 3.3, 0.1, -0.2, 0.05)
         self.assertEqual(sample.pressure, 101.3)
         self.assertEqual(sample.temperature, 25.0)
@@ -41,7 +38,6 @@ class TestTelemetryData(unittest.TestCase):
         self.assertFalse(sample.is_simulated)
 
     def test_explicit_timestamp_and_simulation_flag(self) -> None:
-        """Explicit timestamp and simulation isolation flag are preserved."""
         sample = TelemetryData(
             pressure=100.0,
             temperature=20.0,
@@ -69,7 +65,6 @@ class TestTelemetryData(unittest.TestCase):
         )
 
     def test_rejects_non_finite_and_bool_values(self) -> None:
-        """NaN, inf, and bool values are explicitly rejected."""
         with self.assertRaises(ValueError):
             TelemetryData(float("nan"), 0.0, 3.3, 0.0, 0.0, 0.0)
         with self.assertRaises(ValueError):
@@ -82,7 +77,6 @@ class TestTelemetryData(unittest.TestCase):
             TelemetryData(0.0, 0.0, 3.3, 0.0, 0.0, 0.0, is_simulated=1)  # type: ignore[arg-type]
 
     def test_metadata_documents_sources_and_provisional_units(self) -> None:
-        """Metadata covers all six fields with documented confirmation status."""
         expected_fields = {
             "pressure",
             "temperature",
@@ -111,17 +105,13 @@ class TestTelemetryData(unittest.TestCase):
 
 
 class TestGroundDaqModels(unittest.TestCase):
-    """Tests for LabJack T7 DaqStreamConfig and DaqStreamBlock."""
-
     def test_pdr_constants(self) -> None:
-        """PDR hardware constants expose AIN0..AIN13 and proposed 1 kHz rate."""
         self.assertEqual(len(LABJACK_T7_ANALOG_CHANNELS), 14)
         self.assertEqual(LABJACK_T7_ANALOG_CHANNELS[0], "AIN0")
         self.assertEqual(LABJACK_T7_ANALOG_CHANNELS[-1], "AIN13")
         self.assertEqual(LABJACK_T7_PROPOSED_SCAN_RATE_HZ, 1000.0)
 
     def test_valid_stream_config(self) -> None:
-        """Valid T7 configuration normalizes channels and preserves explicit labels."""
         labels = {"AIN0": "Load Cell (unassigned)"}
         cfg = DaqStreamConfig(
             channels=("AIN0", "AIN1"),
@@ -136,7 +126,6 @@ class TestGroundDaqModels(unittest.TestCase):
         self.assertEqual(cfg.input_range_v, 10.0)
 
     def test_invalid_stream_config_rejected(self) -> None:
-        """Invalid channels, duplicates, scan rate, block size, range, or labels raise."""
         with self.assertRaises(ValueError):
             DaqStreamConfig(channels=(), scan_rate_hz=1000.0, scans_per_read=10)
         with self.assertRaises(TypeError):
@@ -166,7 +155,6 @@ class TestGroundDaqModels(unittest.TestCase):
             )
 
     def test_valid_stream_block_preserves_raw_voltages_and_sentinel(self) -> None:
-        """Valid block coerces arrays to float64 and retains LabJack -9999.0 sentinel."""
         block = DaqStreamBlock(
             timestamps=[0.0, 0.001, 0.002],  # type: ignore[arg-type]
             voltages={"AIN0": [0.5, 1.0, -9999.0], "AIN1": [2.5, 2.5, 2.5]},  # type: ignore[dict-item]
@@ -182,7 +170,6 @@ class TestGroundDaqModels(unittest.TestCase):
         self.assertFalse(block.is_simulated)
 
     def test_invalid_stream_block_rejected(self) -> None:
-        """Mismatched lengths, non-1D arrays, NaN/inf, unknown channels, and bad backlogs raise."""
         with self.assertRaises(ValueError):
             DaqStreamBlock(
                 timestamps=np.array([0.0, 0.001]),
@@ -229,8 +216,6 @@ class TestGroundDaqModels(unittest.TestCase):
 
 
 class TestSerialReceiver(unittest.TestCase):
-    """Tests for SerialReceiver and serial port discovery."""
-
     def test_methods_are_bound_on_class_regression(self) -> None:
         """Regression test: connect, read_data, and close must be methods on SerialReceiver."""
         for method_name in ("connect", "read_data", "close"):
@@ -238,7 +223,6 @@ class TestSerialReceiver(unittest.TestCase):
             self.assertTrue(inspect.isfunction(getattr(SerialReceiver, method_name)))
 
     def test_init_validation(self) -> None:
-        """Invalid port, baudrate, or timeout values raise ValueError."""
         with self.assertRaises(ValueError):
             SerialReceiver("", 9600)
         with self.assertRaises(ValueError):
@@ -255,7 +239,6 @@ class TestSerialReceiver(unittest.TestCase):
             SerialReceiver("TESTPORT", 9600, timeout=float("nan"))
 
     def test_connect_read_close_and_context_manager(self) -> None:
-        """Happy-path lifecycle reads waiting bytes, falls back to 1 byte, and caps max_bytes."""
         fake_conn = MagicMock()
         fake_conn.is_open = True
         fake_conn.in_waiting = 5
@@ -287,13 +270,11 @@ class TestSerialReceiver(unittest.TestCase):
             self.assertIsNone(rx.connection)
 
     def test_read_when_disconnected_raises(self) -> None:
-        """Reading before connecting raises SerialReceiverError."""
         rx = SerialReceiver("TESTPORT", 9600)
         with self.assertRaises(SerialReceiverError):
             rx.read_data()
 
     def test_serial_exceptions_are_wrapped_and_close_clears_handle(self) -> None:
-        """serial.SerialException is wrapped into SerialReceiverError and clears handle."""
         rx = SerialReceiver("TESTPORT", 9600)
         with patch("receiver.serial.Serial", side_effect=serial.SerialException("no port")):
             with self.assertRaises(SerialReceiverError):
@@ -316,7 +297,6 @@ class TestSerialReceiver(unittest.TestCase):
         self.assertFalse(rx.is_connected)
 
     def test_list_available_ports_sorted(self) -> None:
-        """OS serial port discovery returns sorted SerialPortInfo records."""
         mock_ports = [
             SimpleNamespace(device="COM9", description="Port Nine", hwid="USB\\VID_2"),
             SimpleNamespace(device="COM3", description=None, hwid="USB\\VID_1"),
