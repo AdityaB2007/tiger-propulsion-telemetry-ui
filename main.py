@@ -210,10 +210,13 @@ class GroundDaqTab(QWidget):
         self.range_combo = QComboBox()
         self.range_combo.addItem("Unconfigured (Hardware Default)", None)
         self.range_combo.addItem("±10 V", 10.0)
-        self.range_combo.addItem("±5 V", 5.0)
         self.range_combo.addItem("±1 V", 1.0)
         self.range_combo.addItem("±0.1 V", 0.1)
         self.range_combo.addItem("±0.01 V", 0.01)
+        self.range_combo.setToolTip(
+            "LabJack T7 AIN#_RANGE gain setting (use ±10 V for 0-5 V sensors; "
+            "smaller ranges give higher resolution for mV signals)."
+        )
 
         self.window_spin = QDoubleSpinBox()
         self.window_spin.setRange(1.0, 60.0)
@@ -608,6 +611,30 @@ class FlightTelemetryTab(QWidget):
 
             self.field_value_labels[field_name] = val_lbl
             self.field_unit_labels[field_name] = unit_lbl
+
+        chute_meta = TELEMETRY_FIELD_METADATA["parachute_deployed"]
+        chute_card = QFrame()
+        chute_card.setFrameShape(QFrame.Shape.StyledPanel)
+        chute_card.setToolTip(f"Source: {chute_meta.source_path}\n{chute_meta.notes}")
+        chute_layout = QVBoxLayout(chute_card)
+        chute_layout.setContentsMargins(8, 6, 8, 6)
+
+        chute_title = QLabel(chute_meta.label)
+        chute_title.setStyleSheet("font-weight: bold;")
+        self.parachute_status_label = QLabel("--")
+        self.parachute_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        chute_unit = QLabel(f"{chute_meta.unit} [Confirmed]")
+        chute_unit.setStyleSheet("color: #198754; font-size: 11px;")
+
+        chute_layout.addWidget(chute_title)
+        chute_layout.addWidget(self.parachute_status_label)
+        chute_layout.addWidget(chute_unit)
+        cards_layout.addWidget(chute_card)
+
+        self.field_value_labels["parachute_deployed"] = self.parachute_status_label
+        self.field_unit_labels["parachute_deployed"] = chute_unit
+        self._set_parachute_state(None)
+
         root.addLayout(cards_layout)
 
         plot_grid = QGridLayout()
@@ -901,6 +928,20 @@ class FlightTelemetryTab(QWidget):
             worker.deleteLater()
         self._set_sim_controls_running(False)
 
+    def _set_parachute_state(self, deployed: bool | None) -> None:
+        if deployed is None:
+            self.parachute_status_label.setText("--")
+            style = "background-color: #343a40; color: #adb5bd;"
+        elif deployed:
+            self.parachute_status_label.setText("DEPLOYED (HIGH)")
+            style = "background-color: #198754; color: #ffffff;"
+        else:
+            self.parachute_status_label.setText("NOT DEPLOYED (LOW)")
+            style = "background-color: #6c757d; color: #ffffff;"
+        self.parachute_status_label.setStyleSheet(
+            f"{style} font-size: 13px; font-weight: bold; padding: 4px 8px; border-radius: 4px;"
+        )
+
     def handle_telemetry_sample(self, sample: TelemetryData) -> None:
         self.sim_banner.setVisible(sample.is_simulated or self._sim_running)
         if self._t0 is None:
@@ -913,6 +954,7 @@ class FlightTelemetryTab(QWidget):
             self.field_value_labels[name].setText(f"{values[name]:.4f}")
             ts, ys = self._buffer.get_series(name)
             self._curves[name].setData(ts - self._t0, ys)
+        self._set_parachute_state(sample.parachute_deployed)
 
     def clear_plots(self) -> None:
         self._buffer.clear()
@@ -920,6 +962,7 @@ class FlightTelemetryTab(QWidget):
         for name in _TELEMETRY_FIELDS:
             self._curves[name].setData([], [])
             self.field_value_labels[name].setText("--")
+        self._set_parachute_state(None)
         if not self._sim_running:
             self.sim_banner.setVisible(False)
 

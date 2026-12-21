@@ -61,6 +61,7 @@ class TestTelemetryData(unittest.TestCase):
                 "roll": 0.0,
                 "timestamp": 1234.5,
                 "is_simulated": True,
+                "parachute_deployed": False,
             },
         )
 
@@ -75,6 +76,8 @@ class TestTelemetryData(unittest.TestCase):
             TelemetryData(True, 0.0, 3.3, 0.0, 0.0, 0.0)  # type: ignore[arg-type]
         with self.assertRaises(TypeError):
             TelemetryData(0.0, 0.0, 3.3, 0.0, 0.0, 0.0, is_simulated=1)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            TelemetryData(0.0, 0.0, 3.3, 0.0, 0.0, 0.0, parachute_deployed=1)  # type: ignore[arg-type]
 
     def test_metadata_documents_sources_and_provisional_units(self) -> None:
         expected_fields = {
@@ -84,6 +87,7 @@ class TestTelemetryData(unittest.TestCase):
             "yaw",
             "pitch",
             "roll",
+            "parachute_deployed",
         }
         self.assertEqual(set(TELEMETRY_FIELD_METADATA.keys()), expected_fields)
 
@@ -102,6 +106,11 @@ class TestTelemetryData(unittest.TestCase):
         self.assertEqual(batt.unit, "V")
         self.assertTrue(batt.unit_confirmed)
         self.assertEqual(batt.source_path, "flight_avionics")
+
+        chute = TELEMETRY_FIELD_METADATA["parachute_deployed"]
+        self.assertEqual(chute.unit, "HIGH/LOW")
+        self.assertTrue(chute.unit_confirmed)
+        self.assertEqual(chute.source_path, "flight_avionics")
 
 
 class TestGroundDaqModels(unittest.TestCase):

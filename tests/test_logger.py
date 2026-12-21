@@ -256,7 +256,9 @@ class TestTelemetryCsvLogger(unittest.TestCase):
     def test_writes_field_metadata_and_round_trips_samples(self) -> None:
         log_path = self.out_dir / "telem.csv"
         sample1 = TelemetryData(101.3, 25.5, 3.3, 0.1, -0.2, 0.05, timestamp=1000.0)
-        sample2 = TelemetryData(100.8, 26.0, 3.28, 0.15, -0.18, 0.04, timestamp=1001.0)
+        sample2 = TelemetryData(
+            100.8, 26.0, 3.28, 0.15, -0.18, 0.04, timestamp=1001.0, parachute_deployed=True
+        )
 
         with TelemetryCsvLogger(log_path, is_simulated=False) as logger:
             logger.write_sample(sample1)
@@ -284,12 +286,18 @@ class TestTelemetryCsvLogger(unittest.TestCase):
             "# field_metadata: yaw | unit=rad (provisional) | confirmed=false | source=flight_avionics",
             comments,
         )
+        self.assertIn(
+            "# field_metadata: parachute_deployed | unit=HIGH/LOW | confirmed=true | source=flight_avionics",
+            comments,
+        )
         self.assertEqual(
             data_lines[0],
-            "timestamp,pressure,temperature,battery_voltage,yaw,pitch,roll,is_simulated",
+            "timestamp,pressure,temperature,battery_voltage,yaw,pitch,roll,parachute_deployed,is_simulated",
         )
         self.assertEqual(len(rows), 2)
         self.assertEqual(float(rows[1]["battery_voltage"]), 3.28)
+        self.assertEqual(rows[0]["parachute_deployed"], "False")
+        self.assertEqual(rows[1]["parachute_deployed"], "True")
         self.assertEqual(rows[0]["is_simulated"], "False")
 
     def test_isolation_overwrite_and_closed_state_errors(self) -> None:

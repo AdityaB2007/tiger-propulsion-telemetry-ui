@@ -125,6 +125,14 @@ TELEMETRY_FIELD_METADATA: dict[str, MeasurementMetadata] = {
     "yaw": MeasurementMetadata("yaw", "Yaw", "rad (provisional)", False, "flight_avionics", _ATTITUDE_NOTE),
     "pitch": MeasurementMetadata("pitch", "Pitch", "rad (provisional)", False, "flight_avionics", _ATTITUDE_NOTE),
     "roll": MeasurementMetadata("roll", "Roll", "rad (provisional)", False, "flight_avionics", _ATTITUDE_NOTE),
+    "parachute_deployed": MeasurementMetadata(
+        field_name="parachute_deployed",
+        label="Parachute",
+        unit="HIGH/LOW",
+        unit_confirmed=True,
+        source_path="flight_avionics",
+        notes="Digital HIGH/LOW deployment flag sent by the STM32U3C5ZI flight computer.",
+    ),
 }
 
 
@@ -146,6 +154,7 @@ class TelemetryData:
     roll: float
     timestamp: float = field(default_factory=time.time)
     is_simulated: bool = False
+    parachute_deployed: bool = False
 
     def __post_init__(self) -> None:
         """Validate numeric fields and the simulation flag."""
@@ -154,6 +163,10 @@ class TelemetryData:
         if not isinstance(self.is_simulated, bool):
             raise TypeError(
                 f"is_simulated must be a bool, got {type(self.is_simulated).__name__}."
+            )
+        if not isinstance(self.parachute_deployed, bool):
+            raise TypeError(
+                f"parachute_deployed must be a bool, got {type(self.parachute_deployed).__name__}."
             )
 
     def to_dict(self) -> dict[str, float | bool]:
@@ -167,6 +180,7 @@ class TelemetryData:
             "roll": self.roll,
             "timestamp": self.timestamp,
             "is_simulated": self.is_simulated,
+            "parachute_deployed": self.parachute_deployed,
         }
 
 

@@ -96,6 +96,7 @@ class SimulatedTelemetrySource:
             roll=0.1 * math.sin(0.4 * t),
             timestamp=self._start_time + t,
             is_simulated=True,
+            parachute_deployed=(t >= 5.0),
         )
         self._sample_index += 1
         return sample

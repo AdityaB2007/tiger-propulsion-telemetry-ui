@@ -335,13 +335,22 @@ class TestSimulationSourcesAndIsolation(unittest.TestCase):
 
         self.assertTrue(s1.is_simulated)
         self.assertTrue(s2.is_simulated)
+        self.assertFalse(s1.parachute_deployed)
         self.assertAlmostEqual(s2.timestamp - s1.timestamp, 0.5)
         self.assertEqual(s1.pressure, sb1.pressure)
         self.assertEqual(s1.yaw, sb1.yaw)
 
+        # At 2.0 Hz, sample index 10 corresponds to t = 5.0 s (deployed).
+        late_sample = None
+        for _ in range(9):
+            late_sample = src_a.next_sample()
+        assert late_sample is not None
+        self.assertTrue(late_sample.parachute_deployed)
+
         src_a.reset()
         s_reset = src_a.next_sample()
         self.assertTrue(s_reset.is_simulated)
+        self.assertFalse(s_reset.parachute_deployed)
 
     def test_simulated_outputs_isolated_by_csv_loggers(self) -> None:
         config = DaqStreamConfig(

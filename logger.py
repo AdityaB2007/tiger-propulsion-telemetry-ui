@@ -335,7 +335,7 @@ class TelemetryCsvLogger(_BaseCsvLogger):
             f"# created_utc: {_format_utc_iso()}\n",
             f"# is_simulated: {'true' if self.is_simulated else 'false'}\n",
         ]
-        for field_name in _TELEMETRY_FIELDS:
+        for field_name in (*_TELEMETRY_FIELDS, "parachute_deployed"):
             meta = TELEMETRY_FIELD_METADATA[field_name]
             confirmed = "true" if meta.unit_confirmed else "false"
             metadata.append(
@@ -344,7 +344,10 @@ class TelemetryCsvLogger(_BaseCsvLogger):
                 f"confirmed={confirmed} | "
                 f"source={_sanitize_header_text(meta.source_path)}\n"
             )
-        self._open_csv(metadata, ["timestamp", *_TELEMETRY_FIELDS, "is_simulated"])
+        self._open_csv(
+            metadata,
+            ["timestamp", *_TELEMETRY_FIELDS, "parachute_deployed", "is_simulated"],
+        )
 
     def write_sample(self, sample: TelemetryData) -> None:
         """Append one TelemetryData sample to the CSV file."""
@@ -365,6 +368,7 @@ class TelemetryCsvLogger(_BaseCsvLogger):
             sample.yaw,
             sample.pitch,
             sample.roll,
+            sample.parachute_deployed,
             sample.is_simulated,
         ]
         try:

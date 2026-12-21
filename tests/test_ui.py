@@ -46,6 +46,11 @@ class TestTelemetryWindowUI(unittest.TestCase):
             daq_tab = win.ground_daq_tab
             self.assertFalse(bool(daq_tab.source_combo.currentData()))
             self.assertIsNone(daq_tab.range_combo.currentData())
+            range_values = [
+                daq_tab.range_combo.itemData(i)
+                for i in range(daq_tab.range_combo.count())
+            ]
+            self.assertEqual(range_values, [None, 10.0, 1.0, 0.1, 0.01])
             self.assertEqual(daq_tab.scan_rate_spin.value(), 1000.0)
             self.assertTrue(daq_tab.sim_banner.isHidden())
 
@@ -124,6 +129,7 @@ class TestTelemetryWindowUI(unittest.TestCase):
             self.assertIn("baud rate", ft_tab.error_label.text())
 
             # Direct hardware-tagged sample hides sim banner and updates readouts
+            self.assertEqual(ft_tab.parachute_status_label.text(), "--")
             hw_sample = TelemetryData(
                 pressure=101.25,
                 temperature=24.5,
@@ -133,22 +139,34 @@ class TestTelemetryWindowUI(unittest.TestCase):
                 roll=0.02,
                 timestamp=1000.0,
                 is_simulated=False,
+                parachute_deployed=False,
             )
             win.handle_telemetry_sample(hw_sample)
             self.assertTrue(ft_tab.sim_banner.isHidden())
             self.assertEqual(ft_tab.field_value_labels["pressure"].text(), "101.2500")
             self.assertEqual(ft_tab.field_value_labels["battery_voltage"].text(), "3.3100")
+            self.assertEqual(ft_tab.parachute_status_label.text(), "NOT DEPLOYED (LOW)")
 
-            # Simulated sample shows sim banner
+            # Simulated sample shows sim banner and flips parachute indicator ON
             sim_sample = TelemetryData(
-                100.0, 25.0, 3.29, 0.2, 0.0, -0.1, timestamp=1001.0, is_simulated=True
+                100.0,
+                25.0,
+                3.29,
+                0.2,
+                0.0,
+                -0.1,
+                timestamp=1001.0,
+                is_simulated=True,
+                parachute_deployed=True,
             )
             ft_tab.handle_telemetry_sample(sim_sample)
             self.assertFalse(ft_tab.sim_banner.isHidden())
+            self.assertEqual(ft_tab.parachute_status_label.text(), "DEPLOYED (HIGH)")
 
             # Start simulated telemetry + CSV logging, then close window while running
             with tempfile.TemporaryDirectory() as tmpdir:
                 ft_tab.clear_plots()
+                self.assertEqual(ft_tab.parachute_status_label.text(), "--")
                 ft_tab.sim_rate_spin.setValue(10.0)
                 ft_tab.sim_log_checkbox.setChecked(True)
                 ft_tab.sim_log_dir_edit.setText(tmpdir)
