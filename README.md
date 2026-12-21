@@ -2,7 +2,7 @@
 
 Ground station app for the LSU Tiger Propulsion Group (TPG). Built with PySide6, pyqtgraph, NumPy, and pyserial. It plots live data and writes raw CSV logs while keeping hardware I/O and disk writes on background threads so the window stays responsive.
 
-> Status: still in development. The UI, background workers, CSV loggers, LabJack T7 LJM stream adapter, raw serial monitor, and test simulators are working and covered by tests. Final sensor wiring, calibrations, and the RF packet format are waiting on confirmation from the DAQ and Avionics leads (listed at the bottom).
+> Status: still in development. The UI, background workers, CSV loggers, LabJack T7 LJM stream adapter, raw serial monitor, and test simulators are working and covered by tests. Final sensor wiring, calibrations, and the RF packet format are waiting on confirmation from the DAQ and Controls leads (listed at the bottom).
 
 ## Pre-PDR Architecture
 
